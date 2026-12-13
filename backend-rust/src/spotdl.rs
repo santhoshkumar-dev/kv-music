@@ -146,7 +146,7 @@ fn companion_chunk_client() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(Duration::from_millis(1500))
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(12)
             .tcp_nodelay(true)
             .build()
@@ -160,7 +160,7 @@ fn companion_fast_burst_client() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(Duration::from_millis(1500))
-            .timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(8)
             .tcp_nodelay(true)
             .build()
@@ -198,13 +198,13 @@ fn build_companion_warp_client(
 fn companion_warp_burst_client() -> Option<reqwest::Client> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(String, reqwest::Client)>>> =
         std::sync::OnceLock::new();
-    build_companion_warp_client(&CACHE, 2000, 6, 8)
+    build_companion_warp_client(&CACHE, 2000, 10, 8)
 }
 
 fn companion_warp_chunk_client() -> Option<reqwest::Client> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(String, reqwest::Client)>>> =
         std::sync::OnceLock::new();
-    build_companion_warp_client(&CACHE, 2000, 15, 8)
+    build_companion_warp_client(&CACHE, 2000, 20, 8)
 }
 
 fn last_working_companion() -> &'static std::sync::Mutex<Option<String>> {
@@ -1990,7 +1990,7 @@ impl SpotdlService {
         if let Some(proxy_url) = Self::outbound_proxy() {
             if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
                 let no_proxy = reqwest::NoProxy::from_string(
-                    "localhost,127.0.0.1,0.0.0.0,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,companion,host.docker.internal",
+                    "localhost,127.0.0.1,0.0.0.0,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,companion,host.docker.internal,.svc.cluster.local,.svc",
                 );
                 return builder.proxy(proxy.no_proxy(no_proxy));
             }
@@ -2373,10 +2373,19 @@ impl SpotdlService {
     }
 
     fn parse_companion_location(base: &str, loc: &str) -> (Option<String>, String, Option<u64>) {
-        let origin = if let Some(idx) = base.find("/companion") {
-            &base[..idx]
-        } else {
-            base.trim_end_matches('/')
+        let origin = match reqwest::Url::parse(base) {
+            Ok(u) => {
+                let scheme = u.scheme();
+                let host = u.host_str().unwrap_or_default();
+                match u.port() {
+                    Some(port) => format!("{}://{}:{}", scheme, host, port),
+                    None => format!("{}://{}", scheme, host),
+                }
+            }
+            Err(_) => base
+                .trim_end_matches("/companion")
+                .trim_end_matches('/')
+                .to_string(),
         };
 
         let mut total_size: Option<u64> = None;
@@ -2523,14 +2532,19 @@ impl SpotdlService {
                 let range_hdr = format!("bytes=0-{}", end);
 
                 let mut candidates: Vec<(String, bool)> = Vec::with_capacity(3);
-                if let Some(ref d) = direct_url {
-                    candidates.push((d.clone(), false));
-                }
-                candidates.push((proxy_url, false));
-                if let Some(ref d) = direct_url {
-                    if warp_burst_client.is_some() {
+                if warp_burst_client.is_some() {
+                    if let Some(ref d) = direct_url {
                         candidates.push((d.clone(), true));
                     }
+                    candidates.push((proxy_url, false));
+                    if let Some(ref d) = direct_url {
+                        candidates.push((d.clone(), false));
+                    }
+                } else {
+                    if let Some(ref d) = direct_url {
+                        candidates.push((d.clone(), false));
+                    }
+                    candidates.push((proxy_url, false));
                 }
 
                 let mut all_transport_fail = true;
@@ -3600,5 +3614,40 @@ impl SpotdlService {
         }
 
         Ok(rec)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SpotdlService;
+
+    #[test]
+    fn test_parse_companion_location_k8s_hostname() {
+        let loc = "/companion/videoplayback?clen=5302832&host=rr3---sn-2obg0c-jm.googlevideo.com";
+
+        let (direct_k8s, proxy_k8s, size_k8s) = SpotdlService::parse_companion_location(
+            "http://companion.kv-tube.svc.cluster.local:8282/companion",
+            loc,
+        );
+        assert!(
+            proxy_k8s.starts_with("http://companion.kv-tube.svc.cluster.local:8282/companion/videoplayback?"),
+            "unexpected k8s proxy_url: {}",
+            proxy_k8s
+        );
+        assert_eq!(
+            direct_k8s.as_deref(),
+            Some("https://rr3---sn-2obg0c-jm.googlevideo.com/videoplayback?clen=5302832")
+        );
+        assert_eq!(size_k8s, Some(5302832));
+
+        let (direct_short, proxy_short, size_short) =
+            SpotdlService::parse_companion_location("http://companion:8282/companion", loc);
+        assert!(
+            proxy_short.starts_with("http://companion:8282/companion/videoplayback?"),
+            "unexpected short proxy_url: {}",
+            proxy_short
+        );
+        assert_eq!(direct_short, direct_k8s);
+        assert_eq!(size_short, Some(5302832));
     }
 }

@@ -4,6 +4,13 @@ All notable changes to KV Music will be documented in this file.
 
 ## [Unreleased]
 
+## [1.3.9] / [Docker 1.0.0-44] - 2026-12-13
+
+### Fixed
+- **Live Audio Streaming & Companion Origin Parsing (`backend-rust/src/spotdl.rs`)**:
+  - **Fixed K8s Companion Origin Truncation (`parse_companion_location`)**: Replaced substring `base.find("/companion")` (which matched `http://companion.kv-tube...` at index 6 and truncated `origin` to `http:/`, turning proxy URLs into unreachable `http://companion/videoplayback?...`) with `reqwest::Url::parse` scheme/host/port reconstruction, backed by unit test `test_parse_companion_location_k8s_hostname`.
+  - **WARP-First Streaming & Timeouts**: Prioritized WARP-proxied direct `googlevideo.com` chunk fetching (~2.5s TTFB) before Companion proxy fallback when an outbound proxy is configured, increased burst/chunk timeouts (`5s` → `12s`, `6s` → `10s`, `15s` → `20s`), and appended `.svc.cluster.local,.svc` to `no_proxy`.
+
 ## [1.3.7] / [Docker 1.0.0-42] - 2026-12-07
 
 ### Fixed

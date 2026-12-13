@@ -13,6 +13,14 @@ export interface AppChangelogEntry {
 
 export const APP_CHANGELOG: AppChangelogEntry[] = [
     {
+        version: '1.0.0-44',
+        date: '2026-12-13',
+        highlights: [
+            'Fixed Companion playback URL truncation on cluster hostnames so streams start reliably instead of stalling',
+            'Prioritized WARP proxy routing, cluster .svc no_proxy rules, and resilient chunk timeouts for fast track playback',
+        ],
+    },
+    {
         version: '1.0.0-42',
         date: '2026-12-07',
         highlights: [
