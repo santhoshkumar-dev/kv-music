@@ -279,6 +279,51 @@ If you see `HTTP Error 429` / `Sign in to confirm you're not a bot`, make sure t
 
 ---
 
+## VPS playback over direct IPv6
+
+If search works but playing a song returns HTTP 500 and the KV Music logs say
+`Sign in to confirm you're not a bot`, check whether the VPS can reach YouTube
+over IPv6. Search and playback use different requests, so successful search does
+not verify audio playback.
+
+```sh
+curl -6 -fsS --max-time 10 -o /dev/null https://www.youtube.com/
+```
+
+If IPv6 works on the host, test it from the KV Music container too:
+
+```sh
+docker compose exec -T kv-music curl -6 -fsS --max-time 10 -o /dev/null https://www.youtube.com/
+```
+
+On a container network with working IPv6, set the following in the KV Music
+service's Compose environment and recreate the service:
+
+```yaml
+environment:
+  ENABLE_WARP: "0"
+  FORCE_IPV6: "1"
+```
+
+Remove `YTDLP_PROXY` and any HTTP or HTTPS proxy variables supplied to KV Music
+for the WARP sidecar. An explicit proxy takes precedence over direct IPv6.
+`ENABLE_WARP: "0"` disables the proxy bundled in the image. The upstream
+Compose example also defines a separate `warp` service. To run without that
+sidecar, use a standalone KV Music service or remove the sidecar and the
+corresponding `depends_on` entry from your Compose configuration.
+
+```sh
+docker compose up -d
+docker compose logs --tail=60 kv-music
+```
+
+Open KV Music in a browser and play a track you have not played before. Check
+that the playback timer advances. The connectivity checks establish that IPv6
+works, while the browser check verifies that YouTube served playable audio.
+First-time playback may take longer while KV Music fetches the track.
+
+---
+
 ## Troubleshooting on a NAS
 
 ### Symptom: "cannot play music", stream endpoint returns HTTP 500
@@ -300,7 +345,7 @@ docker exec kv-music sh -c "curl -6 -m 8 -s -o /dev/null -w IPv6:%{http_code} ht
 docker exec kv-music sh -c "curl -4 -m 8 -s -o /dev/null -w IPv4:%{http_code} https://www.youtube.com/ || echo IPv4-FAILED"
 ```
 
-- **`IPv6:200`** → the container should already stream over IPv6 (backend probes and adds `--force-ipv6`). If streams still fail, the probe result may be stale — restart the container.
+- **`IPv6:200`** → the container can reach YouTube over IPv6. If a proxy is configured and songs still fail, see [VPS playback over direct IPv6](#vps-playback-over-direct-ipv6).
 - **`IPv6:000` + `IPv4:200`** → the `kvnet` dual-stack network has IPv6 assigned but **not routed** (very common on Synology Docker). The container falls back to IPv4, which YouTube blocks. Fixes, in order of preference:
   1. **Enable routed IPv6**: enable IPv6 on your router (ISP must provide it) and on the Synology (`Control Panel → Network → Network Interface → IPv6`, e.g. DHCPv6), then restart the container until `IPv6:200`.
   2. **Export a fresh logged-in `cookies.txt`** from your browser — a logged-in session defeats IP-level bot checks even over a flagged IPv4 route (this is the reliable fix if IPv6 is unavailable).
